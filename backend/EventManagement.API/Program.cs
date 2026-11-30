@@ -4,6 +4,7 @@ using EventManagement.Application.Interfaces;
 using EventManagement.Application.Services;
 using EventManagement.Domain.Entities;
 using EventManagement.Infrastructure.Data;
+using EventManagement.Infrastructure.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -80,6 +81,10 @@ builder.Services.AddAuthentication(options =>
 // ==========================================
 builder.Services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<ICategoryService, CategoryService>();
+builder.Services.AddScoped<IEventService, EventService>();
+builder.Services.AddScoped<IBookingService, BookingService>();
+builder.Services.AddScoped<INotificationService, NotificationService>();
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();

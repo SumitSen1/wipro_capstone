@@ -5,7 +5,7 @@ using EventManagement.Domain.Enums;
 using EventManagement.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 
-namespace EventManagement.Application.Services;
+namespace EventManagement.Infrastructure.Services;
 
 public class BookingService : IBookingService
 {
