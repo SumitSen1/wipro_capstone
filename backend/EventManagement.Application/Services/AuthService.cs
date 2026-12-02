@@ -3,6 +3,7 @@ using EventManagement.Application.Interfaces;
 using EventManagement.Domain.Entities;
 using EventManagement.Domain.Enums;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Configuration;
 
 namespace EventManagement.Application.Services;
 
@@ -10,13 +11,19 @@ public class AuthService : IAuthService
 {
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly IJwtTokenGenerator _jwtTokenGenerator;
+    private readonly IEmailSender _emailSender;
+    private readonly IConfiguration _configuration;
 
     public AuthService(
         UserManager<ApplicationUser> userManager,
-        IJwtTokenGenerator jwtTokenGenerator)
+        IJwtTokenGenerator jwtTokenGenerator,
+        IEmailSender emailSender,
+        IConfiguration configuration)
     {
         _userManager = userManager;
         _jwtTokenGenerator = jwtTokenGenerator;
+        _emailSender = emailSender;
+        _configuration = configuration;
     }
 
     public async Task<AuthResponseDto> RegisterAsync(RegisterDto dto)
@@ -43,8 +50,26 @@ public class AuthService : IAuthService
             throw new ArgumentException($"Registration failed: {errors}");
         }
 
-        // New registrations are assigned the Participant role by default
-        await _userManager.AddToRoleAsync(user, UserRoles.Participant);
+        IdentityResult roleResult;
+        try
+        {
+            roleResult = await _userManager.AddToRoleAsync(user, UserRoles.Participant);
+        }
+        catch (InvalidOperationException exception)
+        {
+            await DeleteIncompleteRegistrationAsync(user, exception.Message);
+            throw new InvalidOperationException(
+                $"Could not assign the Participant role: {exception.Message}",
+                exception);
+        }
+
+        if (!roleResult.Succeeded)
+        {
+            var roleErrors = string.Join("; ", roleResult.Errors.Select(error => error.Description));
+            await DeleteIncompleteRegistrationAsync(user, roleErrors);
+            throw new InvalidOperationException($"Could not assign the Participant role: {roleErrors}");
+        }
+
         var roles = await _userManager.GetRolesAsync(user);
 
         var (token, expiresAt) = _jwtTokenGenerator.GenerateToken(user, roles);
@@ -114,18 +139,59 @@ public class AuthService : IAuthService
         };
     }
 
+    public async Task<UserProfileDto> UpdateUserProfileAsync(string userId, UpdateUserProfileDto dto)
+    {
+        var fullName = dto.FullName?.Trim();
+        if (string.IsNullOrWhiteSpace(fullName) || fullName.Length < 2 || fullName.Length > 100)
+        {
+            throw new ArgumentException("Full name must be between 2 and 100 characters.");
+        }
+
+        var user = await _userManager.FindByIdAsync(userId);
+        if (user == null)
+        {
+            throw new KeyNotFoundException("User not found.");
+        }
+
+        user.FullName = fullName;
+        var result = await _userManager.UpdateAsync(user);
+        if (!result.Succeeded)
+        {
+            var errors = string.Join("; ", result.Errors.Select(error => error.Description));
+            throw new ArgumentException($"Profile update failed: {errors}");
+        }
+
+        return await GetUserProfileAsync(user.Id);
+    }
+
     public async Task<bool> ForgotPasswordAsync(ForgotPasswordDto dto)
     {
         var user = await _userManager.FindByEmailAsync(dto.Email);
-        if (user == null)
+        if (user == null || !user.IsActive)
         {
-            // Do not reveal whether user exists for security
             return true;
         }
 
-        // In production, send email with reset link. In dev/testing, token is generated.
         var token = await _userManager.GeneratePasswordResetTokenAsync(user);
-        return !string.IsNullOrEmpty(token);
+        if (string.IsNullOrWhiteSpace(user.Email))
+        {
+            throw new InvalidOperationException("The account has no email address for password recovery.");
+        }
+
+        var resetUrl = BuildPasswordResetUrl(user.Email, token);
+        var message = $"""
+            To reset your XYZ Events password, open this link:
+
+            {resetUrl}
+
+            If you did not request a password reset, you can ignore this email.
+            """;
+
+        await _emailSender.SendEmailAsync(
+            user.Email,
+            "Reset your XYZ Events password",
+            message);
+        return true;
     }
 
     public async Task<bool> ResetPasswordAsync(ResetPasswordDto dto)
@@ -143,6 +209,7 @@ public class AuthService : IAuthService
             throw new ArgumentException($"Failed to reset password: {errors}");
         }
 
+        EnsureSucceeded(await _userManager.UpdateSecurityStampAsync(user));
         return true;
     }
 
@@ -161,6 +228,45 @@ public class AuthService : IAuthService
             throw new ArgumentException($"Failed to change password: {errors}");
         }
 
+        EnsureSucceeded(await _userManager.UpdateSecurityStampAsync(user));
         return true;
+    }
+
+    private static void EnsureSucceeded(IdentityResult result)
+    {
+        if (!result.Succeeded)
+        {
+            throw new InvalidOperationException(
+                string.Join("; ", result.Errors.Select(error => error.Description)));
+        }
+    }
+
+    private async Task DeleteIncompleteRegistrationAsync(ApplicationUser user, string failureReason)
+    {
+        var result = await _userManager.DeleteAsync(user);
+        if (!result.Succeeded)
+        {
+            var errors = string.Join("; ", result.Errors.Select(error => error.Description));
+            throw new InvalidOperationException(
+                $"Could not assign the Participant role ({failureReason}); incomplete account cleanup failed ({errors}).");
+        }
+    }
+
+    private string BuildPasswordResetUrl(string email, string token)
+    {
+        var frontendBaseUrl = _configuration["FRONTEND_BASE_URL"];
+        if (!Uri.TryCreate(frontendBaseUrl, UriKind.Absolute, out var frontendUri)
+            || frontendUri.UserInfo.Length > 0
+            || frontendUri.Query.Length > 0
+            || frontendUri.Fragment.Length > 0
+            || (frontendUri.Scheme != Uri.UriSchemeHttps
+                && !(frontendUri.Scheme == Uri.UriSchemeHttp && frontendUri.IsLoopback)))
+        {
+            throw new InvalidOperationException(
+                "FRONTEND_BASE_URL must be an HTTPS URL (or a loopback HTTP URL in development).");
+        }
+
+        return $"{frontendBaseUrl.TrimEnd('/')}/reset-password"
+            + $"#email={Uri.EscapeDataString(email)}&token={Uri.EscapeDataString(token)}";
     }
 }

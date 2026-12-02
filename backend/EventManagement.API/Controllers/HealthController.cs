@@ -1,3 +1,4 @@
+using EventManagement.Infrastructure.Data;
 using Microsoft.AspNetCore.Mvc;
 
 namespace EventManagement.API.Controllers;
@@ -6,27 +7,29 @@ namespace EventManagement.API.Controllers;
 [Route("api/[controller]")]
 public class HealthController : ControllerBase
 {
-    private readonly IWebHostEnvironment _environment;
+    private readonly ApplicationDbContext _context;
 
-    public HealthController(IWebHostEnvironment environment)
+    public HealthController(ApplicationDbContext context)
     {
-        _environment = environment;
+        _context = context;
     }
 
     /// <summary>
     /// Returns the health status of the API, current server time, and environment information.
     /// </summary>
     [HttpGet]
-    public IActionResult GetHealth()
+    public async Task<IActionResult> GetHealth()
     {
-        return Ok(new
+        var databaseAvailable = await _context.Database.CanConnectAsync();
+        var health = new
         {
-            status = "Healthy",
-            service = "Event Management API - XYZ Events Pvt. Ltd.",
+            status = databaseAvailable ? "Healthy" : "Unhealthy",
+            database = databaseAvailable ? "Healthy" : "Unavailable",
+            service = "Event Management API",
             version = "1.0.0",
-            environment = _environment.EnvironmentName,
-            timestampUtc = DateTime.UtcNow,
-            message = "ASP.NET Core Web API is online and accepting connections."
-        });
+            timestampUtc = DateTime.UtcNow
+        };
+
+        return databaseAvailable ? Ok(health) : StatusCode(StatusCodes.Status503ServiceUnavailable, health);
     }
 }

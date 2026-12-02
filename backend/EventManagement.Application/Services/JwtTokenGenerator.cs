@@ -10,6 +10,8 @@ namespace EventManagement.Application.Services;
 
 public class JwtTokenGenerator : IJwtTokenGenerator
 {
+    public const string SecurityStampClaimType = "AspNet.Identity.SecurityStamp";
+
     private readonly IConfiguration _configuration;
 
     public JwtTokenGenerator(IConfiguration configuration)
@@ -19,7 +21,17 @@ public class JwtTokenGenerator : IJwtTokenGenerator
 
     public (string Token, DateTime ExpiresAt) GenerateToken(ApplicationUser user, IList<string> roles)
     {
-        var jwtKey = _configuration["Jwt:Key"] ?? "XYZ_Events_Secret_Key_For_Jwt_Authentication_Must_Be_Long_Enough_2026";
+        var jwtKey = _configuration["Jwt:Key"];
+        if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32)
+        {
+            throw new InvalidOperationException("Jwt:Key must be configured with at least 32 UTF-8 bytes.");
+        }
+
+        if (string.IsNullOrWhiteSpace(user.SecurityStamp))
+        {
+            throw new InvalidOperationException("A security stamp is required to issue an authentication token.");
+        }
+
         var issuer = _configuration["Jwt:Issuer"] ?? "EventManagementAPI";
         var audience = _configuration["Jwt:Audience"] ?? "EventManagementClient";
         var durationMinutes = int.TryParse(_configuration["Jwt:DurationInMinutes"], out var minutes) ? minutes : 120;
@@ -33,7 +45,8 @@ public class JwtTokenGenerator : IJwtTokenGenerator
             new(ClaimTypes.Email, user.Email ?? string.Empty),
             new(ClaimTypes.Name, user.FullName),
             new(JwtRegisteredClaimNames.Sub, user.Id),
-            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new(SecurityStampClaimType, user.SecurityStamp)
         };
 
         // Add Role claims

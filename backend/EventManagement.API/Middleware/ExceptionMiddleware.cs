@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using EventManagement.Application.Exceptions;
 
 namespace EventManagement.API.Middleware;
 
@@ -36,7 +37,9 @@ public class ExceptionMiddleware
         var statusCode = exception switch
         {
             UnauthorizedAccessException => HttpStatusCode.Unauthorized,
+            ForbiddenAccessException => HttpStatusCode.Forbidden,
             KeyNotFoundException => HttpStatusCode.NotFound,
+            BookingConflictException => HttpStatusCode.Conflict,
             InvalidOperationException => HttpStatusCode.BadRequest,
             ArgumentException => HttpStatusCode.BadRequest,
             _ => HttpStatusCode.InternalServerError
@@ -47,7 +50,9 @@ public class ExceptionMiddleware
         var response = new
         {
             statusCode = context.Response.StatusCode,
-            message = exception.Message,
+            message = statusCode == HttpStatusCode.InternalServerError
+                ? "An unexpected error occurred."
+                : exception.Message,
             details = _env.IsDevelopment() ? exception.StackTrace : null
         };
 

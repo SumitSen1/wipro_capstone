@@ -5,7 +5,7 @@ namespace EventManagement.Application.DTOs.Bookings;
 
 public class CreateBookingDto
 {
-    [Required(ErrorMessage = "Event ID is required.")]
+    [Range(1, int.MaxValue, ErrorMessage = "A valid event ID is required.")]
     public int EventId { get; set; }
 }
 
@@ -26,6 +26,7 @@ public class BookingDto
     public string StatusName => Status.ToString();
     public bool? IsPresent { get; set; }
     public DateTime? AttendanceMarkedAt { get; set; }
+    public bool IsEventCancelled { get; set; }
 }
 
 public class BookingResponseDto

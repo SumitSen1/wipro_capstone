@@ -1,12 +1,14 @@
+using System.Data;
 using EventManagement.Application.DTOs.Common;
 using EventManagement.Application.DTOs.Events;
+using EventManagement.Application.Exceptions;
 using EventManagement.Application.Interfaces;
 using EventManagement.Domain.Entities;
 using EventManagement.Domain.Enums;
 using EventManagement.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 
-namespace EventManagement.Application.Services;
+namespace EventManagement.Infrastructure.Services;
 
 public class EventService : IEventService
 {
@@ -187,33 +189,52 @@ public class EventService : IEventService
 
     public async Task<EventDto> UpdateEventAsync(int id, UpdateEventDto dto, string currentUserId, bool isSuperAdmin)
     {
-        var ev = await _context.Events.FirstOrDefaultAsync(e => e.Id == id);
-        if (ev == null)
+        await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        try
         {
-            throw new KeyNotFoundException("Event not found.");
+            var ev = await _context.Events.FirstOrDefaultAsync(e => e.Id == id);
+            if (ev == null)
+            {
+                throw new KeyNotFoundException("Event not found.");
+            }
+
+            if (!isSuperAdmin && ev.OrganiserId != currentUserId)
+            {
+                throw new ForbiddenAccessException("You are not authorized to modify this event.");
+            }
+
+            var confirmedBookingsCount = await _context.Bookings
+                .CountAsync(booking => booking.EventId == id && booking.Status == BookingStatus.Confirmed);
+            if (dto.Capacity < confirmedBookingsCount)
+            {
+                throw new InvalidOperationException(
+                    $"Capacity cannot be lower than the {confirmedBookingsCount} confirmed bookings.");
+            }
+
+            var categoryExists = await _context.Categories.AnyAsync(c => c.Id == dto.CategoryId);
+            if (!categoryExists)
+            {
+                throw new ArgumentException("The specified Category does not exist.");
+            }
+
+            ev.Title = dto.Title.Trim();
+            ev.Description = dto.Description.Trim();
+            ev.CategoryId = dto.CategoryId;
+            ev.StartDate = dto.StartDate;
+            ev.EndDate = dto.EndDate;
+            ev.Location = dto.Location.Trim();
+            ev.Capacity = dto.Capacity;
+
+            await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        catch
+        {
+            await transaction.RollbackAsync();
+            throw;
         }
 
-        if (!isSuperAdmin && ev.OrganiserId != currentUserId)
-        {
-            throw new UnauthorizedAccessException("You are not authorized to modify this event.");
-        }
-
-        var categoryExists = await _context.Categories.AnyAsync(c => c.Id == dto.CategoryId);
-        if (!categoryExists)
-        {
-            throw new ArgumentException("The specified Category does not exist.");
-        }
-
-        ev.Title = dto.Title.Trim();
-        ev.Description = dto.Description.Trim();
-        ev.CategoryId = dto.CategoryId;
-        ev.StartDate = dto.StartDate;
-        ev.EndDate = dto.EndDate;
-        ev.Location = dto.Location.Trim();
-        ev.Capacity = dto.Capacity;
-
-        await _context.SaveChangesAsync();
-        return (await GetEventByIdAsync(ev.Id))!;
+        return (await GetEventByIdAsync(id))!;
     }
 
     public async Task<bool> DeleteEventAsync(int id, string currentUserId, bool isSuperAdmin)
@@ -229,7 +250,7 @@ public class EventService : IEventService
 
         if (!isSuperAdmin && ev.OrganiserId != currentUserId)
         {
-            throw new UnauthorizedAccessException("You are not authorized to delete this event.");
+            throw new ForbiddenAccessException("You are not authorized to delete this event.");
         }
 
         var hasConfirmedBookings = ev.Bookings.Any(b => b.Status == BookingStatus.Confirmed);
@@ -253,7 +274,7 @@ public class EventService : IEventService
 
         if (!isSuperAdmin && ev.OrganiserId != currentUserId)
         {
-            throw new UnauthorizedAccessException("You are not authorized to publish this event.");
+            throw new ForbiddenAccessException("You are not authorized to publish this event.");
         }
 
         if (ev.Status == EventStatus.Cancelled)
@@ -269,37 +290,61 @@ public class EventService : IEventService
 
     public async Task<EventDto> CancelEventAsync(int id, string currentUserId, bool isSuperAdmin)
     {
-        var ev = await _context.Events
-            .Include(e => e.Bookings)
-            .FirstOrDefaultAsync(e => e.Id == id);
-
-        if (ev == null)
+        await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        try
         {
-            throw new KeyNotFoundException("Event not found.");
+            var ev = await _context.Events
+                .Include(e => e.Bookings)
+                .FirstOrDefaultAsync(e => e.Id == id);
+
+            if (ev == null)
+            {
+                throw new KeyNotFoundException("Event not found.");
+            }
+
+            if (!isSuperAdmin && ev.OrganiserId != currentUserId)
+            {
+                throw new ForbiddenAccessException("You are not authorized to cancel this event.");
+            }
+
+            if (ev.Status != EventStatus.Cancelled)
+            {
+                ev.Status = EventStatus.Cancelled;
+                await _context.SaveChangesAsync();
+
+                var activeUserIds = ev.Bookings
+                    .Where(b => b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Waitlisted)
+                    .Select(b => b.UserId)
+                    .Distinct()
+                    .ToList();
+
+                foreach (var userId in activeUserIds)
+                {
+                    await _notificationService.CreateNotificationAsync(
+                        userId,
+                        $"The event '{ev.Title}' scheduled for {ev.StartDate:f} has been cancelled by the organiser.",
+                        NotificationType.EventCancelled,
+                        ev.Id);
+                }
+
+                if (isSuperAdmin)
+                {
+                    await _notificationService.CreateNotificationAsync(
+                        ev.OrganiserId,
+                        $"Event '{ev.Title}' was cancelled by a Super Admin. {activeUserIds.Count} active participant bookings were affected.",
+                        NotificationType.EventCancelled,
+                        ev.Id);
+                }
+            }
+
+            await transaction.CommitAsync();
+        }
+        catch
+        {
+            await transaction.RollbackAsync();
+            throw;
         }
 
-        if (!isSuperAdmin && ev.OrganiserId != currentUserId)
-        {
-            throw new UnauthorizedAccessException("You are not authorized to cancel this event.");
-        }
-
-        ev.Status = EventStatus.Cancelled;
-        await _context.SaveChangesAsync();
-
-        // Notify all active booking holders
-        var activeUserIds = ev.Bookings
-            .Where(b => b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Waitlisted)
-            .Select(b => b.UserId)
-            .Distinct()
-            .ToList();
-
-        foreach (var userId in activeUserIds)
-        {
-            await _notificationService.CreateNotificationAsync(
-                userId,
-                $"The event '{ev.Title}' scheduled for {ev.StartDate:f} has been cancelled by the organiser.");
-        }
-
-        return (await GetEventByIdAsync(ev.Id))!;
+        return (await GetEventByIdAsync(id))!;
     }
 }
