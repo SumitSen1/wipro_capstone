@@ -1,4 +1,5 @@
 using EventManagement.Domain.Entities;
+using EventManagement.Domain.Enums;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
@@ -79,6 +80,9 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
 
             // Index to quickly look up user bookings per event and enforce duplicate prevention
             entity.HasIndex(b => new { b.UserId, b.EventId, b.Status });
+            entity.HasIndex(b => new { b.UserId, b.EventId })
+                  .IsUnique()
+                  .HasFilter($"Status <> {(int)BookingStatus.Cancelled}");
         });
 
         // 4. Attendance Configuration (1-to-1 with Booking)
@@ -99,6 +103,10 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             entity.ToTable("Notifications");
             entity.HasKey(n => n.Id);
             entity.Property(n => n.Message).HasMaxLength(1000).IsRequired();
+            entity.HasIndex(n => new { n.UserId, n.EventId, n.Type })
+                  .IsUnique()
+                  .HasFilter(
+                      $"EventId IS NOT NULL AND Type IN ({(int)NotificationType.EventReminder24Hours}, {(int)NotificationType.EventReminder1Hour})");
 
             entity.HasOne(n => n.User)
                   .WithMany(u => u.Notifications)

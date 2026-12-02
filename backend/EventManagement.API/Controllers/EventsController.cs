@@ -25,6 +25,33 @@ public class EventsController : ControllerBase
     public async Task<IActionResult> GetEvents([FromQuery] EventQueryParameters parameters)
     {
         var currentUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var isSuperAdmin = User.IsInRole(UserRoles.SuperAdmin);
+        var isOrganiser = User.IsInRole(UserRoles.EventOrganiser);
+        var requestsOwnerScopedEvents =
+            (parameters.Status.HasValue && parameters.Status != EventStatus.Published)
+            || !string.IsNullOrWhiteSpace(parameters.OrganiserId);
+
+        if (requestsOwnerScopedEvents && !isSuperAdmin)
+        {
+            if (User.Identity?.IsAuthenticated != true)
+            {
+                return Unauthorized();
+            }
+
+            if (!isOrganiser || string.IsNullOrEmpty(currentUserId))
+            {
+                return Forbid();
+            }
+
+            if (!string.IsNullOrWhiteSpace(parameters.OrganiserId)
+                && parameters.OrganiserId != currentUserId)
+            {
+                return Forbid();
+            }
+
+            parameters.OrganiserId = currentUserId;
+        }
+
         var result = await _eventService.GetEventsAsync(parameters, currentUserId);
         return Ok(result);
     }
@@ -41,6 +68,14 @@ public class EventsController : ControllerBase
         {
             return NotFound(new { message = $"Event with ID {id} not found." });
         }
+
+        if (ev.Status != EventStatus.Published
+            && !User.IsInRole(UserRoles.SuperAdmin)
+            && (!User.IsInRole(UserRoles.EventOrganiser) || ev.OrganiserId != currentUserId))
+        {
+            return NotFound();
+        }
+
         return Ok(ev);
     }
 

@@ -57,7 +57,7 @@ public class NotificationsController : ControllerBase
     {
         var userId = GetCurrentUserId();
         var count = await _notificationService.GetUnreadCountAsync(userId);
-        return Ok(new { unreadCount = count });
+        return Ok(new { count });
     }
 
     // ─────────────────────────────────────────────────────────────────

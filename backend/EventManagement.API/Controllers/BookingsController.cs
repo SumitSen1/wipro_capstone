@@ -1,9 +1,9 @@
+using System.Security.Claims;
 using EventManagement.Application.DTOs.Bookings;
 using EventManagement.Application.Interfaces;
 using EventManagement.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Security.Claims;
 
 namespace EventManagement.API.Controllers;
 
@@ -63,6 +63,7 @@ public class BookingsController : ControllerBase
     // currently logged-in user.
     // ─────────────────────────────────────────────────────────────────
     [HttpGet("my-bookings")]
+    [HttpGet("mine")]
     public async Task<IActionResult> GetMyBookings()
     {
         var userId = GetCurrentUserId();
@@ -115,6 +116,7 @@ public class BookingsController : ControllerBase
     // Only accessible by the event's Organiser or a SuperAdmin.
     // ─────────────────────────────────────────────────────────────────
     [HttpGet("/api/events/{eventId:int}/bookings")]
+    [HttpGet("events/{eventId:int}")]
     [Authorize(Roles = $"{UserRoles.EventOrganiser},{UserRoles.SuperAdmin}")]
     public async Task<IActionResult> GetEventBookings(int eventId)
     {

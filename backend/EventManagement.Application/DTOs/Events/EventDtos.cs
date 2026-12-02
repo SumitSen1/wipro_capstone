@@ -110,14 +110,32 @@ public class EventDetailDto : EventDto
     public int? CurrentUserBookingId { get; set; }
 }
 
-public class EventQueryParameters
+public class EventQueryParameters : IValidatableObject
 {
+    [StringLength(200)]
     public string? Search { get; set; }
+
+    [Range(1, int.MaxValue)]
     public int? CategoryId { get; set; }
+
     public EventStatus? Status { get; set; }
     public DateTime? FromDate { get; set; }
     public DateTime? ToDate { get; set; }
     public string? OrganiserId { get; set; }
+
+    [Range(1, int.MaxValue)]
     public int PageNumber { get; set; } = 1;
+
+    [Range(1, 50)]
     public int PageSize { get; set; } = 10;
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (FromDate.HasValue && ToDate.HasValue && FromDate > ToDate)
+        {
+            yield return new ValidationResult(
+                "FromDate must be earlier than or equal to ToDate.",
+                [nameof(FromDate), nameof(ToDate)]);
+        }
+    }
 }

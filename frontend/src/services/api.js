@@ -28,10 +28,34 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    // We can handle global 401 unauthorized or server errors here
+    if (error.response?.status === 401 && localStorage.getItem('token')) {
+      localStorage.removeItem('token');
+      window.dispatchEvent(new Event('auth:expired'));
+    }
+
     return Promise.reject(error);
   }
 );
+
+export const getApiErrorMessage = (error, fallback = 'The request could not be completed.') => {
+  const data = error.response?.data;
+  if (typeof data?.message === 'string') {
+    return data.message;
+  }
+
+  if (data?.errors && typeof data.errors === 'object') {
+    const messages = Object.values(data.errors).flat().filter(Boolean);
+    if (messages.length) {
+      return messages.join(' ');
+    }
+  }
+
+  if (!error.response) {
+    return 'Unable to reach the API. Check that the backend is running and try again.';
+  }
+
+  return fallback;
+};
 
 export const checkBackendHealth = async () => {
   const response = await api.get('/health');

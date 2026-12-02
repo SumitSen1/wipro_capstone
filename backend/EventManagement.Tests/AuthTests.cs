@@ -1,11 +1,15 @@
 using System.ComponentModel.DataAnnotations;
 using System.IdentityModel.Tokens.Jwt;
+using System.Reflection;
 using System.Security.Claims;
+using EventManagement.API.Controllers;
 using EventManagement.Application.DTOs.Auth;
 using EventManagement.Application.Services;
 using EventManagement.Domain.Entities;
 using EventManagement.Domain.Enums;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace EventManagement.Tests;
@@ -20,6 +24,30 @@ public class AuthTests
         Assert.Contains(UserRoles.EventOrganiser, UserRoles.All);
         Assert.Contains(UserRoles.Participant, UserRoles.All);
         Assert.Equal(3, UserRoles.All.Count);
+    }
+
+    [Theory]
+    [InlineData(UserRoles.Participant)]
+    [InlineData(UserRoles.EventOrganiser)]
+    public async Task AdminController_RejectsNonSuperAdminRoles(string role)
+    {
+        var authorization = typeof(AdminController).GetCustomAttribute<AuthorizeAttribute>();
+        Assert.NotNull(authorization);
+        var policy = new AuthorizationPolicyBuilder()
+            .RequireRole(authorization.Roles!.Split(',', StringSplitOptions.TrimEntries))
+            .Build();
+        using var services = new ServiceCollection()
+            .AddLogging()
+            .AddAuthorization()
+            .BuildServiceProvider();
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Role, role)],
+            "test"));
+
+        var result = await services.GetRequiredService<IAuthorizationService>()
+            .AuthorizeAsync(principal, resource: null, policy);
+
+        Assert.False(result.Succeeded);
     }
 
     [Fact]
@@ -44,7 +72,8 @@ public class AuthTests
         {
             Id = Guid.NewGuid().ToString(),
             Email = "tester@xyzevents.com",
-            FullName = "Unit Tester"
+            FullName = "Unit Tester",
+            SecurityStamp = Guid.NewGuid().ToString()
         };
         var testRoles = new List<string> { UserRoles.Participant };
 
@@ -70,6 +99,9 @@ public class AuthTests
         var roleClaim = jwtToken.Claims.FirstOrDefault(c => c.Type == "role" || c.Type == ClaimTypes.Role);
         Assert.NotNull(roleClaim);
         Assert.Equal(UserRoles.Participant, roleClaim.Value);
+        Assert.Contains(jwtToken.Claims, claim =>
+            claim.Type == JwtTokenGenerator.SecurityStampClaimType
+            && claim.Value == testUser.SecurityStamp);
     }
 
     [Fact]

@@ -73,6 +73,25 @@ public class AuthController : ControllerBase
         return Ok(profile);
     }
 
+    [Authorize]
+    [HttpPut("me")]
+    public async Task<IActionResult> UpdateCurrentUser([FromBody] UpdateUserProfileDto dto)
+    {
+        if (!ModelState.IsValid)
+        {
+            return BadRequest(ModelState);
+        }
+
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(userId))
+        {
+            return Unauthorized(new { message = "User identifier not found in token." });
+        }
+
+        var profile = await _authService.UpdateUserProfileAsync(userId, dto);
+        return Ok(profile);
+    }
+
     /// <summary>
     /// Request a password reset.
     /// </summary>
@@ -85,7 +104,7 @@ public class AuthController : ControllerBase
         }
 
         await _authService.ForgotPasswordAsync(dto);
-        return Ok(new { message = "If the email is registered, password reset instructions have been generated." });
+        return Ok(new { message = "If the email is registered, password reset instructions will be emailed shortly." });
     }
 
     /// <summary>
