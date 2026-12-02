@@ -12,7 +12,10 @@ public static class DbInitializer
         ApplicationDbContext context, 
         UserManager<ApplicationUser> userManager, 
         RoleManager<IdentityRole> roleManager,
-        ILogger logger)
+        ILogger logger,
+        string? bootstrapAdminEmail,
+        string? bootstrapAdminPassword,
+        bool requireActiveSuperAdmin)
     {
         try
         {
@@ -27,82 +30,63 @@ public static class DbInitializer
             {
                 if (!await roleManager.RoleExistsAsync(role))
                 {
-                    await roleManager.CreateAsync(new IdentityRole(role));
+                    var createResult = await roleManager.CreateAsync(new IdentityRole(role));
+                    if (!createResult.Succeeded)
+                    {
+                        throw new InvalidOperationException(
+                            string.Join("; ", createResult.Errors.Select(error => error.Description)));
+                    }
+
                     logger.LogInformation("Seeded role: {Role}", role);
                 }
             }
 
-            // 2. Seed Default Super Admin
-            const string adminEmail = "admin@xyzevents.com";
-            var existingAdmin = await userManager.FindByEmailAsync(adminEmail);
-            if (existingAdmin == null)
+            var hasBootstrapEmail = !string.IsNullOrWhiteSpace(bootstrapAdminEmail);
+            var hasBootstrapPassword = !string.IsNullOrWhiteSpace(bootstrapAdminPassword);
+            if (hasBootstrapEmail != hasBootstrapPassword)
             {
-                var adminUser = new ApplicationUser
-                {
-                    UserName = adminEmail,
-                    Email = adminEmail,
-                    FullName = "System Super Admin",
-                    EmailConfirmed = true,
-                    IsActive = true,
-                    CreatedAt = DateTime.UtcNow
-                };
+                throw new InvalidOperationException(
+                    "BootstrapAdmin:Email and BootstrapAdmin:Password must be configured together.");
+            }
 
-                var result = await userManager.CreateAsync(adminUser, "Admin@123456");
-                if (result.Succeeded)
+            if (hasBootstrapEmail)
+            {
+                var bootstrapAdmin = await userManager.FindByEmailAsync(bootstrapAdminEmail!);
+                if (bootstrapAdmin == null)
                 {
-                    await userManager.AddToRoleAsync(adminUser, UserRoles.SuperAdmin);
-                    logger.LogInformation("Seeded default Super Admin: {Email}", adminEmail);
-                }
-                else
-                {
-                    logger.LogError("Failed to seed Super Admin: {Errors}", string.Join(", ", result.Errors.Select(e => e.Description)));
+                    bootstrapAdmin = new ApplicationUser
+                    {
+                        UserName = bootstrapAdminEmail,
+                        Email = bootstrapAdminEmail,
+                        FullName = "System Super Admin",
+                        EmailConfirmed = true,
+                        IsActive = true,
+                        CreatedAt = DateTime.UtcNow
+                    };
+
+                    var createResult = await userManager.CreateAsync(bootstrapAdmin, bootstrapAdminPassword!);
+                    if (!createResult.Succeeded)
+                    {
+                        throw new InvalidOperationException(
+                            string.Join("; ", createResult.Errors.Select(error => error.Description)));
+                    }
+
+                    var roleResult = await userManager.AddToRoleAsync(bootstrapAdmin, UserRoles.SuperAdmin);
+                    if (!roleResult.Succeeded)
+                    {
+                        throw new InvalidOperationException(
+                            string.Join("; ", roleResult.Errors.Select(error => error.Description)));
+                    }
+
+                    logger.LogInformation("Created bootstrap Super Admin account.");
                 }
             }
 
-            // 3. Seed Default Event Organiser
-            const string organiserEmail = "organiser@xyzevents.com";
-            var existingOrganiser = await userManager.FindByEmailAsync(organiserEmail);
-            if (existingOrganiser == null)
+            var activeSuperAdmins = await userManager.GetUsersInRoleAsync(UserRoles.SuperAdmin);
+            if (requireActiveSuperAdmin && !activeSuperAdmins.Any(user => user.IsActive))
             {
-                var organiserUser = new ApplicationUser
-                {
-                    UserName = organiserEmail,
-                    Email = organiserEmail,
-                    FullName = "Sarah Jenkins (Event Lead)",
-                    EmailConfirmed = true,
-                    IsActive = true,
-                    CreatedAt = DateTime.UtcNow
-                };
-
-                var result = await userManager.CreateAsync(organiserUser, "Organiser@123456");
-                if (result.Succeeded)
-                {
-                    await userManager.AddToRoleAsync(organiserUser, UserRoles.EventOrganiser);
-                    logger.LogInformation("Seeded default Event Organiser: {Email}", organiserEmail);
-                }
-            }
-
-            // 4. Seed Default Participant
-            const string participantEmail = "participant@xyzevents.com";
-            var existingParticipant = await userManager.FindByEmailAsync(participantEmail);
-            if (existingParticipant == null)
-            {
-                var participantUser = new ApplicationUser
-                {
-                    UserName = participantEmail,
-                    Email = participantEmail,
-                    FullName = "Alex Mercer",
-                    EmailConfirmed = true,
-                    IsActive = true,
-                    CreatedAt = DateTime.UtcNow
-                };
-
-                var result = await userManager.CreateAsync(participantUser, "User@123456");
-                if (result.Succeeded)
-                {
-                    await userManager.AddToRoleAsync(participantUser, UserRoles.Participant);
-                    logger.LogInformation("Seeded default Participant: {Email}", participantEmail);
-                }
+                throw new InvalidOperationException(
+                    "No active Super Admin exists; configure bootstrap credentials or provision one before startup.");
             }
 
             // 5. Seed Event Categories

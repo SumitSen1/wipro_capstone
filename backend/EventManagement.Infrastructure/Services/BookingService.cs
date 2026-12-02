@@ -1,4 +1,6 @@
+using System.Data;
 using EventManagement.Application.DTOs.Bookings;
+using EventManagement.Application.Exceptions;
 using EventManagement.Application.Interfaces;
 using EventManagement.Domain.Entities;
 using EventManagement.Domain.Enums;
@@ -20,41 +22,44 @@ public class BookingService : IBookingService
 
     public async Task<BookingResponseDto> BookEventAsync(int eventId, string userId)
     {
-        // 1. Validate Event existence and registration readiness
-        var ev = await _context.Events
-            .Include(e => e.Category)
-            .FirstOrDefaultAsync(e => e.Id == eventId);
-
-        if (ev == null)
-        {
-            throw new KeyNotFoundException("Event not found.");
-        }
-
-        if (ev.Status != EventStatus.Published)
-        {
-            throw new InvalidOperationException("This event is not currently published or open for registration.");
-        }
-
-        if (ev.StartDate <= DateTime.UtcNow)
-        {
-            throw new InvalidOperationException("Registration has closed because the event has already started.");
-        }
-
-        // 2. Prevent duplicate active bookings for the same user and event
-        var existingActiveBooking = await _context.Bookings
-            .AnyAsync(b => b.EventId == eventId && b.UserId == userId && b.Status != BookingStatus.Cancelled);
-
-        if (existingActiveBooking)
-        {
-            throw new InvalidOperationException("You already have an active booking or waitlist entry for this event.");
-        }
-
-        // 3. Atomically evaluate capacity and reserve seat using a Database Transaction
-        using var transaction = await _context.Database.BeginTransactionAsync();
+        await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         try
         {
+            var ev = await _context.Events
+                .Include(e => e.Category)
+                .FirstOrDefaultAsync(e => e.Id == eventId);
+
+            if (ev == null)
+            {
+                throw new KeyNotFoundException("Event not found.");
+            }
+
+            if (ev.Status != EventStatus.Published)
+            {
+                throw new InvalidOperationException("This event is not currently published or open for registration.");
+            }
+
+            if (ev.StartDate <= DateTime.UtcNow)
+            {
+                throw new InvalidOperationException("Registration has closed because the event has already started.");
+            }
+
+            if (ev.Capacity <= 0)
+            {
+                throw new InvalidOperationException("This event has no available capacity.");
+            }
+
+            var existingActiveBooking = await _context.Bookings
+                .AnyAsync(b => b.EventId == eventId && b.UserId == userId && b.Status != BookingStatus.Cancelled);
+
+            if (existingActiveBooking)
+            {
+                throw new BookingConflictException("You already have an active booking or waitlist entry for this event.");
+            }
+
             var confirmedCount = await _context.Bookings
                 .CountAsync(b => b.EventId == eventId && b.Status == BookingStatus.Confirmed);
+            var user = await _context.Users.FindAsync(userId);
 
             Booking booking;
             string userMessage;
@@ -86,7 +91,24 @@ public class BookingService : IBookingService
                 // Send in-app notification
                 await _notificationService.CreateNotificationAsync(
                     userId,
-                    $"Your registration for '{ev.Title}' is confirmed! Event location: {ev.Location} at {ev.StartDate:f}.");
+                    $"Your registration for '{ev.Title}' is confirmed! Event location: {ev.Location} at {ev.StartDate:f}.",
+                    NotificationType.BookingConfirmed,
+                    ev.Id);
+
+                await _notificationService.CreateNotificationAsync(
+                    ev.OrganiserId,
+                    $"Participant '{user?.FullName ?? userId}' ({user?.Email ?? "unknown email"}) booked event '{ev.Title}' (booking #{booking.Id}). Confirmed bookings: {confirmedCount + 1}/{ev.Capacity}.",
+                    NotificationType.BookingConfirmed,
+                    ev.Id);
+
+                if (confirmedCount + 1 == ev.Capacity)
+                {
+                    await _notificationService.CreateNotificationAsync(
+                        ev.OrganiserId,
+                        $"Event '{ev.Title}' has reached full capacity ({ev.Capacity} confirmed bookings). The final booking was #{booking.Id} by {user?.FullName ?? userId}.",
+                        NotificationType.EventAtCapacity,
+                        ev.Id);
+                }
             }
             else
             {
@@ -107,12 +129,12 @@ public class BookingService : IBookingService
                 // Send in-app notification
                 await _notificationService.CreateNotificationAsync(
                     userId,
-                    $"The event '{ev.Title}' has reached maximum capacity. You have been placed on the priority waitlist.");
+                    $"The event '{ev.Title}' has reached maximum capacity. You have been placed on the priority waitlist.",
+                    NotificationType.WaitlistJoined,
+                    ev.Id);
             }
 
             await transaction.CommitAsync();
-
-            var user = await _context.Users.FindAsync(userId);
 
             return new BookingResponseDto
             {
@@ -134,6 +156,19 @@ public class BookingService : IBookingService
                     IsPresent = false
                 }
             };
+        }
+        catch (DbUpdateException)
+        {
+            await transaction.RollbackAsync();
+            _context.ChangeTracker.Clear();
+
+            if (await _context.Bookings.AnyAsync(
+                    b => b.EventId == eventId && b.UserId == userId && b.Status != BookingStatus.Cancelled))
+            {
+                throw new BookingConflictException("You already have an active booking or waitlist entry for this event.");
+            }
+
+            throw;
         }
         catch
         {
@@ -166,8 +201,11 @@ public class BookingService : IBookingService
                 EventLocation = b.Event != null ? b.Event.Location : string.Empty,
                 BookingDate = b.BookingDate,
                 Status = b.Status,
-                IsPresent = b.Attendance != null ? b.Attendance.IsPresent : (bool?)null,
-                AttendanceMarkedAt = b.Attendance != null ? b.Attendance.MarkedAt : null
+                IsPresent = b.Attendance != null && b.Attendance.MarkedAt.HasValue
+                    ? b.Attendance.IsPresent
+                    : null,
+                AttendanceMarkedAt = b.Attendance != null ? b.Attendance.MarkedAt : null,
+                IsEventCancelled = b.Event != null && b.Event.Status == EventStatus.Cancelled
             })
             .ToListAsync();
     }
@@ -189,7 +227,7 @@ public class BookingService : IBookingService
 
         if (!isElevated && b.UserId != currentUserId && b.Event?.OrganiserId != currentUserId)
         {
-            throw new UnauthorizedAccessException("You are not authorized to view this booking.");
+            throw new ForbiddenAccessException("You are not authorized to view this booking.");
         }
 
         return new BookingDto
@@ -206,35 +244,38 @@ public class BookingService : IBookingService
             EventLocation = b.Event?.Location ?? string.Empty,
             BookingDate = b.BookingDate,
             Status = b.Status,
-            IsPresent = b.Attendance?.IsPresent,
-            AttendanceMarkedAt = b.Attendance?.MarkedAt
+            IsPresent = b.Attendance?.MarkedAt.HasValue == true ? b.Attendance.IsPresent : null,
+            AttendanceMarkedAt = b.Attendance?.MarkedAt,
+            IsEventCancelled = b.Event?.Status == EventStatus.Cancelled
         };
     }
 
     public async Task<bool> CancelBookingAsync(int id, string currentUserId, bool isElevated)
     {
-        var booking = await _context.Bookings
-            .Include(b => b.Event)
-            .FirstOrDefaultAsync(b => b.Id == id);
-
-        if (booking == null)
-        {
-            throw new KeyNotFoundException("Booking not found.");
-        }
-
-        if (!isElevated && booking.UserId != currentUserId && booking.Event?.OrganiserId != currentUserId)
-        {
-            throw new UnauthorizedAccessException("You are not authorized to cancel this booking.");
-        }
-
-        if (booking.Status == BookingStatus.Cancelled)
-        {
-            return true; // Already cancelled
-        }
-
-        using var transaction = await _context.Database.BeginTransactionAsync();
+        await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         try
         {
+            var booking = await _context.Bookings
+                .Include(b => b.Event)
+                .Include(b => b.User)
+                .FirstOrDefaultAsync(b => b.Id == id);
+
+            if (booking == null)
+            {
+                throw new KeyNotFoundException("Booking not found.");
+            }
+
+            if (!isElevated && booking.UserId != currentUserId && booking.Event?.OrganiserId != currentUserId)
+            {
+                throw new ForbiddenAccessException("You are not authorized to cancel this booking.");
+            }
+
+            if (booking.Status == BookingStatus.Cancelled)
+            {
+                await transaction.CommitAsync();
+                return true;
+            }
+
             var previousStatus = booking.Status;
             booking.Status = BookingStatus.Cancelled;
             await _context.SaveChangesAsync();
@@ -242,15 +283,39 @@ public class BookingService : IBookingService
             // Notify user of cancellation
             await _notificationService.CreateNotificationAsync(
                 booking.UserId,
-                $"Your booking for '{booking.Event?.Title}' has been cancelled.");
+                $"Your booking for '{booking.Event?.Title}' has been cancelled.",
+                NotificationType.BookingCancelled,
+                booking.EventId);
+
+            if (previousStatus == BookingStatus.Confirmed
+                && booking.UserId == currentUserId
+                && booking.Event is { } cancelledEvent)
+            {
+                await _notificationService.CreateNotificationAsync(
+                    cancelledEvent.OrganiserId,
+                    $"Participant '{booking.User?.FullName ?? booking.UserId}' cancelled booking #{booking.Id} for event '{cancelledEvent.Title}'.",
+                    NotificationType.BookingCancelled,
+                    booking.EventId);
+            }
 
             // If a CONFIRMED seat was freed up, promote the earliest WAITLISTED participant (FIFO)
-            if (previousStatus == BookingStatus.Confirmed && booking.Event != null)
+            if (previousStatus == BookingStatus.Confirmed
+                && booking.Event is { Status: EventStatus.Published } ev
+                && ev.StartDate > DateTime.UtcNow)
             {
-                var nextWaitlisted = await _context.Bookings
-                    .Where(b => b.EventId == booking.EventId && b.Status == BookingStatus.Waitlisted)
-                    .OrderBy(b => b.BookingDate)
-                    .FirstOrDefaultAsync();
+                var confirmedCount = await _context.Bookings
+                    .CountAsync(b => b.EventId == booking.EventId && b.Status == BookingStatus.Confirmed);
+                var nextWaitlisted = confirmedCount < ev.Capacity
+                    ? await _context.Bookings
+                        .Include(b => b.User)
+                        .Where(b => b.EventId == booking.EventId
+                            && b.Status == BookingStatus.Waitlisted
+                            && b.User != null
+                            && b.User.IsActive)
+                        .OrderBy(b => b.BookingDate)
+                        .ThenBy(b => b.Id)
+                        .FirstOrDefaultAsync()
+                    : null;
 
                 if (nextWaitlisted != null)
                 {
@@ -267,7 +332,18 @@ public class BookingService : IBookingService
                     // Send waitlist promotion notification
                     await _notificationService.CreateNotificationAsync(
                         nextWaitlisted.UserId,
-                        $"Great news! A seat opened up for '{booking.Event.Title}' and your waitlist entry has been promoted to CONFIRMED!");
+                        $"Great news! A seat opened up for '{ev.Title}' and your waitlist entry has been promoted to CONFIRMED!",
+                        NotificationType.WaitlistPromoted,
+                        booking.EventId);
+
+                    if (confirmedCount + 1 == ev.Capacity)
+                    {
+                        await _notificationService.CreateNotificationAsync(
+                            ev.OrganiserId,
+                            $"Event '{ev.Title}' has reached full capacity ({ev.Capacity} confirmed bookings) after waitlist promotion. The promoted booking was #{nextWaitlisted.Id} for {nextWaitlisted.User?.FullName ?? nextWaitlisted.UserId}.",
+                            NotificationType.EventAtCapacity,
+                            booking.EventId);
+                    }
                 }
             }
 
@@ -291,7 +367,7 @@ public class BookingService : IBookingService
 
         if (!isSuperAdmin && ev.OrganiserId != currentUserId)
         {
-            throw new UnauthorizedAccessException("You are not authorized to view participants for this event.");
+            throw new ForbiddenAccessException("You are not authorized to view participants for this event.");
         }
 
         return await _context.Bookings
@@ -316,8 +392,11 @@ public class BookingService : IBookingService
                 EventLocation = b.Event != null ? b.Event.Location : string.Empty,
                 BookingDate = b.BookingDate,
                 Status = b.Status,
-                IsPresent = b.Attendance != null ? b.Attendance.IsPresent : (bool?)null,
-                AttendanceMarkedAt = b.Attendance != null ? b.Attendance.MarkedAt : null
+                IsPresent = b.Attendance != null && b.Attendance.MarkedAt.HasValue
+                    ? b.Attendance.IsPresent
+                    : null,
+                AttendanceMarkedAt = b.Attendance != null ? b.Attendance.MarkedAt : null,
+                IsEventCancelled = b.Event != null && b.Event.Status == EventStatus.Cancelled
             })
             .ToListAsync();
     }

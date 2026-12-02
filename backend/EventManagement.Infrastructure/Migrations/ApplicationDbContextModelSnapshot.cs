@@ -138,6 +138,10 @@ namespace EventManagement.Infrastructure.Migrations
 
                     b.HasIndex("EventId");
 
+                    b.HasIndex("UserId", "EventId")
+                        .IsUnique()
+                        .HasFilter("Status <> 2");
+
                     b.HasIndex("UserId", "EventId", "Status");
 
                     b.ToTable("Bookings", (string)null);
@@ -232,6 +236,9 @@ namespace EventManagement.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("EventId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("IsRead")
                         .HasColumnType("INTEGER");
 
@@ -240,13 +247,18 @@ namespace EventManagement.Infrastructure.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("Type")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("UserId")
                         .IsRequired()
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("UserId", "EventId", "Type")
+                        .IsUnique()
+                        .HasFilter("EventId IS NOT NULL AND Type IN (4, 5)");
 
                     b.ToTable("Notifications", (string)null);
                 });
