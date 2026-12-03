@@ -3,5 +3,6 @@
   <Project Path="EventManagement.Application/EventManagement.Application.csproj" />
   <Project Path="EventManagement.Domain/EventManagement.Domain.csproj" />
   <Project Path="EventManagement.Infrastructure/EventManagement.Infrastructure.csproj" />
+  <Project Path="EventManagement.Infrastructure.SqlServerMigrations/EventManagement.Infrastructure.SqlServerMigrations.csproj" />
   <Project Path="EventManagement.Tests/EventManagement.Tests.csproj" />
 </Solution>

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text;
 using EventManagement.API.BackgroundServices;
 using EventManagement.API.Middleware;
@@ -42,6 +43,24 @@ if (string.IsNullOrWhiteSpace(connectionString))
         $"A connection string must be configured for database provider '{dbProvider}'.");
 }
 
+if (!isDevelopment && dbProvider.Equals("SqlServer", StringComparison.OrdinalIgnoreCase))
+{
+    var sqlConnectionOptions = new DbConnectionStringBuilder { ConnectionString = connectionString };
+    var encryptionEnabled = sqlConnectionOptions.TryGetValue("Encrypt", out var encryptValue)
+        && bool.TryParse(encryptValue.ToString(), out var encrypt)
+        && encrypt;
+    var certificateValidationEnabled = sqlConnectionOptions.TryGetValue(
+            "TrustServerCertificate", out var trustServerCertificateValue)
+        && bool.TryParse(trustServerCertificateValue.ToString(), out var trustServerCertificate)
+        && !trustServerCertificate;
+
+    if (!encryptionEnabled || !certificateValidationEnabled)
+    {
+        throw new InvalidOperationException(
+            "Production SQL Server connections must set Encrypt=True and TrustServerCertificate=False.");
+    }
+}
+
 if (!isDevelopment)
 {
     var allowedHosts = builder.Configuration["AllowedHosts"];
@@ -56,7 +75,9 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
 {
     if (dbProvider.Equals("SqlServer", StringComparison.OrdinalIgnoreCase))
     {
-        options.UseSqlServer(connectionString, b => b.MigrationsAssembly("EventManagement.Infrastructure"));
+        options.UseSqlServer(
+            connectionString,
+            b => b.MigrationsAssembly("EventManagement.Infrastructure.SqlServerMigrations"));
     }
     else if (dbProvider.Equals("Sqlite", StringComparison.OrdinalIgnoreCase))
     {
@@ -202,7 +223,7 @@ using (var scope = app.Services.CreateScope())
     var userManager = services.GetRequiredService<UserManager<ApplicationUser>>();
     var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
 
-    logger.LogInformation("Applying migrations and seeding database...");
+    logger.LogInformation("Initializing and seeding database...");
     await DbInitializer.SeedAsync(
         context,
         userManager,
@@ -210,7 +231,8 @@ using (var scope = app.Services.CreateScope())
         logger,
         builder.Configuration["BootstrapAdmin:Email"],
         builder.Configuration["BootstrapAdmin:Password"],
-        requireActiveSuperAdmin: !isDevelopment);
+        requireActiveSuperAdmin: !isDevelopment,
+        applyMigrations: isDevelopment || builder.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"));
     logger.LogInformation("Database seeding completed successfully.");
 }
 

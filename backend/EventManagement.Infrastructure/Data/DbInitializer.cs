@@ -15,14 +15,18 @@ public static class DbInitializer
         ILogger logger,
         string? bootstrapAdminEmail,
         string? bootstrapAdminPassword,
-        bool requireActiveSuperAdmin)
+        bool requireActiveSuperAdmin,
+        bool applyMigrations = true)
     {
         try
         {
-            // Ensure database is created and up to date
-            if (context.Database.IsSqlite() || context.Database.IsSqlServer())
+            if (applyMigrations && (context.Database.IsSqlite() || context.Database.IsSqlServer()))
             {
                 await context.Database.MigrateAsync();
+            }
+            else if (!applyMigrations)
+            {
+                logger.LogInformation("Skipping EF Core migrations at startup.");
             }
 
             // 1. Seed Roles
