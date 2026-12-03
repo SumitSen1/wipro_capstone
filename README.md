@@ -48,6 +48,7 @@ EventManagementSystem/
 │   │   ├── Data/
 │   │   ├── Repositories/
 │   │   └── Migrations/
+│   ├── EventManagement.Infrastructure.SqlServerMigrations/ # Azure SQL/SQL Server migrations
 │   │
 │   ├── EventManagement.API/                # REST Controllers, Middleware, Auth, Program.cs
 │   │   ├── Controllers/
@@ -79,6 +80,9 @@ EventManagementSystem/
 ├── .gitignore
 └── README.md
 ```
+
+Production database configuration, provider-specific migrations, Azure SQL security,
+backup, and restore guidance is documented in [docs/production-database.md](docs/production-database.md).
 
 ---
 

@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\EventManagement.Application\EventManagement.Application.csproj" />
     <ProjectReference Include="..\EventManagement.Infrastructure\EventManagement.Infrastructure.csproj" />
+    <ProjectReference Include="..\EventManagement.Infrastructure.SqlServerMigrations\EventManagement.Infrastructure.SqlServerMigrations.csproj" />
   </ItemGroup>
 
 </Project>

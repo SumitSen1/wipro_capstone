@@ -17,10 +17,13 @@ public class NotificationsController : ControllerBase
         _notificationService = notificationService;
     }
 
+    private string? GetCurrentUserId() =>
+        User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+
     [HttpGet]
     public async Task<IActionResult> GetNotifications()
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var userId = GetCurrentUserId();
         if (string.IsNullOrEmpty(userId))
         {
             return Unauthorized(new { message = "User identifier not found in token." });
@@ -32,7 +35,7 @@ public class NotificationsController : ControllerBase
     [HttpGet("unread-count")]
     public async Task<IActionResult> GetUnreadCount()
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var userId = GetCurrentUserId();
         if (string.IsNullOrEmpty(userId))
         {
             return Unauthorized(new { message = "User identifier not found in token." });
@@ -44,7 +47,7 @@ public class NotificationsController : ControllerBase
     [HttpPatch("{id:int}/read")]
     public async Task<IActionResult> MarkAsRead(int id)
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var userId = GetCurrentUserId();
         if (string.IsNullOrEmpty(userId))
         {
             return Unauthorized(new { message = "User identifier not found in token." });
@@ -61,7 +64,7 @@ public class NotificationsController : ControllerBase
     [HttpPatch("read-all")]
     public async Task<IActionResult> MarkAllAsRead()
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var userId = GetCurrentUserId();
         if (string.IsNullOrEmpty(userId))
         {
             return Unauthorized(new { message = "User identifier not found in token." });
