@@ -104,6 +104,7 @@ public class UserAdministrationService : IUserAdministrationService
         await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         try
         {
+            await EnsureActiveSuperAdminAsync(currentAdminId);
             var user = await FindUserAsync(userId);
             EnsureNotSelf(userId, currentAdminId);
 
@@ -140,17 +141,11 @@ public class UserAdministrationService : IUserAdministrationService
         await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         try
         {
+            await EnsureActiveSuperAdminAsync(currentAdminId);
             var user = await FindUserAsync(userId);
             EnsureNotSelf(userId, currentAdminId);
 
             var currentRoles = await _userManager.GetRolesAsync(user);
-            if (!currentRoles.Contains(UserRoles.SuperAdmin, StringComparer.OrdinalIgnoreCase)
-                && requestedRoles.Contains(UserRoles.SuperAdmin, StringComparer.OrdinalIgnoreCase))
-            {
-                throw new ArgumentException(
-                    "The Super Admin role can only be provisioned through bootstrap configuration.");
-            }
-
             if (user.IsActive
                 && currentRoles.Contains(UserRoles.SuperAdmin, StringComparer.OrdinalIgnoreCase)
                 && !requestedRoles.Contains(UserRoles.SuperAdmin, StringComparer.OrdinalIgnoreCase))
@@ -194,6 +189,16 @@ public class UserAdministrationService : IUserAdministrationService
     {
         var user = await _userManager.FindByIdAsync(userId);
         return user ?? throw new KeyNotFoundException("User not found.");
+    }
+
+    private async Task EnsureActiveSuperAdminAsync(string userId)
+    {
+        var administrator = await FindUserAsync(userId);
+        if (!administrator.IsActive
+            || !await _userManager.IsInRoleAsync(administrator, UserRoles.SuperAdmin))
+        {
+            throw new UnauthorizedAccessException("Only an active Super Admin can manage user accounts.");
+        }
     }
 
     private async Task<AdminUserDto> GetUserDtoAsync(ApplicationUser user)
@@ -273,6 +278,7 @@ public class UserAdministrationService : IUserAdministrationService
         new()
         {
             Id = user.Id,
+            UserName = user.UserName ?? string.Empty,
             FullName = user.FullName,
             Email = user.Email ?? string.Empty,
             IsActive = user.IsActive,

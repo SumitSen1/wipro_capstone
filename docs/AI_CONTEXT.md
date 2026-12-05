@@ -37,7 +37,7 @@
 
 ## Implemented
 
-- ASP.NET Core Identity registration/login/profile/password endpoints and JWT creation with role claims.
+- ASP.NET Core Identity registration/login/profile/password endpoints and JWT creation with role claims. Registration persists full name, unique username, email, active status, creation time, and an Identity-hashed password in the existing Identity user table; older clients that omit username continue to use email as username.
 - Forgot-password sends an Identity reset token in an email through SMTP; the API keeps its generic response and never returns the token.
 - Reset links carry email/token in the URL fragment so the token is not sent to frontend access logs or referrers. The React reset form submits it to the existing reset endpoint and clears the fragment after success.
 - Role definitions and startup seeding for roles and event categories; role-creation failures stop startup. Super Admin accounts are provisioned only through `BootstrapAdmin:Email` and `BootstrapAdmin:Password`.
@@ -53,10 +53,10 @@
 - Participant event browse/search/category filter/details, book-or-waitlist, booking cancellation/history, notification read operations, and attendance history.
 - Organiser event dashboard and create/edit/publish/cancel/delete flows; confirmed participant attendance marking and per-event reports.
 - Super Admin event management and per-event attendance reporting.
-- Super Admin user search/pagination, account activation, and assignment of `Participant` or `EventOrganiser`; the API rejects attempts to grant `SuperAdmin`. Self-changes and disabling/demoting the last active Super Admin are blocked.
+- Super Admin user search/pagination, account activation, and assignment of the existing `Participant`, `EventOrganiser`, or `SuperAdmin` roles through Identity role tables. Management requires an active SuperAdmin; self-changes and disabling/demoting the last active SuperAdmin are blocked.
 - Organiser/Super Admin event booking roster with event-ownership checks; existing booking cancellation supports organiser waitlist management and FIFO promotion.
 - Super Admin aggregate event and attendance reports, optionally filtered by event start date. Attendance summaries separate present, marked absent, and unmarked confirmed bookings.
-- React Super Admin pages call the user/status/role and aggregate-report APIs; role management exposes Participant and Event Organiser assignments, while Super Admin provisioning remains bootstrap-only. Role changes invalidate existing sessions, requiring sign-in to receive updated claims. Organisers can view event booking rosters and cancel confirmed or waitlisted bookings, refreshing attendance and roster data after cancellation.
+- React Super Admin pages call the user/status/role and aggregate-report APIs and expose the existing supported roles. Role changes invalidate existing sessions, requiring sign-in to receive updated claims. Organisers can view event booking rosters and cancel confirmed or waitlisted bookings, refreshing attendance and roster data after cancellation.
 - Existing API health dashboard remains available at `/health`.
 - `GET /api/health` checks database connectivity and returns 503 when unavailable.
 
@@ -84,11 +84,12 @@ Attendance writes and per-event reports verify event ownership for organisers; S
 
 ## Current errors and next steps
 
-- `dotnet test backend/EventManagement.Tests/EventManagement.Tests.csproj` builds successfully and passes all 55 tests, including participant-only public registration, bootstrap Super Admin creation, rejection of Super Admin role promotion, admin-controller role authorization, JWT invalidation/current-role claims after assignment, and organiser notification recipients for booking and event lifecycle changes.
+- `dotnet test backend/EventManagement.Tests/EventManagement.Tests.csproj` passes 100 tests (5 SQL Server integration tests skipped because they require an external database), including Identity-backed registration persistence, duplicate email/username handling, password hashing, public-registration role restrictions, active-account checks, authorized role promotion, self-change protection, and bootstrap-account preservation.
 - NuGet vulnerability audits for API and Infrastructure report no vulnerable packages with MailKit 4.17.0 and patched crypto pins `System.Security.Cryptography.Pkcs` / `System.Security.Cryptography.Xml` 10.0.13.
-- `cd frontend && npm test` passes 4 Node built-in tests; `cd frontend && npm run build` succeeds. Browser checks verified participant registration messaging, admin user/role pages, Participant/Event Organiser role choices without Super Admin promotion, role-specific workspace redirects, and denial of Participant access to `/admin`.
+- `cd frontend && npm test` passes 4 Node built-in tests and `cd frontend && npm run build` succeeds. The admin role selector now includes all existing supported roles; browser checks for this selector change were not rerun.
 - `npm audit` reports two moderate React Router advisories. Patched React Router 7.18.7 requires Node 20+, while this project environment is Node 18.19.1, so the major upgrade was not applied. The app has no SSR; its login return path rejects external, backslash, and encoded-separator redirects. Reassess the v7 upgrade after upgrading Node.
 - `git diff --check` passes.
+- `dotnet build backend/EventManagementSystem.slnx --configuration Release` succeeds with no warnings or errors.
 - Manual full-stack smoke checks passed against an isolated temporary SQLite database: migrations/seeding, API health, participant registration/login/profile, CORS preflight, event browse/details/create/publish, confirmed booking, waitlisting, cancellation/promotion/history, notifications, and attendance. Participant-only restrictions returned 403; organiser and Super Admin operations succeeded.
 - Browser UI checks passed for registration, login, session restoration after reload, logout, event browse/details, joining/cancelling a waitlist booking, booking history, notifications/read-all, organiser event/report pages, admin reports, and participant access denial.
 - Integration used a temporary SQLite file; the configured application database was not modified and both test servers were stopped afterward. The frontend’s `/api` Vite proxy and configured CORS origin were verified.

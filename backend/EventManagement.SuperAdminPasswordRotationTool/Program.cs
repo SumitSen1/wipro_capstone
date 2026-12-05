@@ -1,3 +1,4 @@
+using System.Data.Common;
 using EventManagement.API.Identity;
 using EventManagement.Domain.Entities;
 using EventManagement.Infrastructure.Data;
@@ -35,7 +36,14 @@ try
     using var host = builder.Build();
     using var scope = host.Services.CreateScope();
     var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-    var result = await SuperAdminPasswordRotator.RotateAsync(userManager);
+    Console.Write("Email address of the existing SuperAdmin: ");
+    var email = Console.ReadLine();
+    if (string.IsNullOrWhiteSpace(email))
+    {
+        throw new InvalidOperationException("An email address is required.");
+    }
+
+    var result = await SuperAdminPasswordRotator.RotateAsync(userManager, email);
 
     Console.WriteLine(
         $"Password rotation succeeded for {result.Email}.\nNew password (shown once): {result.Password}");
@@ -43,5 +51,10 @@ try
 catch (InvalidOperationException exception)
 {
     Console.Error.WriteLine($"Password rotation failed: {exception.Message}");
+    Environment.ExitCode = 1;
+}
+catch (DbException)
+{
+    Console.Error.WriteLine("Database access failed. No password was displayed.");
     Environment.ExitCode = 1;
 }

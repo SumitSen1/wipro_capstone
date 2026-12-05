@@ -12,6 +12,9 @@ public class RegisterDto
     [EmailAddress(ErrorMessage = "Invalid email address format.")]
     public string Email { get; set; } = string.Empty;
 
+    [StringLength(256, MinimumLength = 2, ErrorMessage = "Username must be between 2 and 256 characters.")]
+    public string? UserName { get; set; }
+
     [Required(ErrorMessage = "Password is required.")]
     [StringLength(100, MinimumLength = 6, ErrorMessage = "Password must be at least 6 characters.")]
     public string Password { get; set; } = string.Empty;

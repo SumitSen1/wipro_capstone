@@ -71,6 +71,10 @@ export default function ProfilePage() {
             </label>
             <dl className="grid gap-4 text-sm sm:grid-cols-2">
               <div>
+                <dt className="font-medium text-slate-500">Username</dt>
+                <dd className="mt-1">{profile.userName}</dd>
+              </div>
+              <div>
                 <dt className="font-medium text-slate-500">Email</dt>
                 <dd className="mt-1">{profile.email}</dd>
               </div>

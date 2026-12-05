@@ -29,19 +29,97 @@ namespace EventManagement.Tests;
 
 public class UserAdministrationServiceTests
 {
+    private const string ProvisioningUserName = "provisioned-admin";
+    private const string ProvisioningEmail = "provisioned-admin@example.test";
+    private const string ProvisioningFullName = "Provisioned Admin";
+
     [Fact]
     public async Task RegisterAsync_IgnoresClientSuppliedRolesAndAssignsParticipant()
     {
         await using var database = await UserAdministrationTestDatabase.CreateAsync();
         var dto = JsonSerializer.Deserialize<RegisterDto>(
-            """{"fullName":"Public User","email":"public@example.test","password":"PasswordA1!","confirmPassword":"PasswordA1!","role":"SuperAdmin","roles":["SuperAdmin","EventOrganiser"]}""",
+            """{"fullName":"  Public User  ","userName":"publicuser","email":" public@example.test ","password":"PasswordA1!","confirmPassword":"PasswordA1!","role":"SuperAdmin","roles":["SuperAdmin","EventOrganiser"]}""",
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
 
         var response = await database.CreateAuthService(new RecordingEmailSender()).RegisterAsync(dto);
-        var user = await database.UserManager.FindByEmailAsync(dto.Email);
+        var user = await database.UserManager.FindByEmailAsync(dto.Email.Trim());
 
         Assert.Equal([UserRoles.Participant], response.Roles);
         Assert.Equal([UserRoles.Participant], await database.UserManager.GetRolesAsync(user!));
+        Assert.Equal("publicuser", response.UserName);
+        Assert.Equal("publicuser", user!.UserName);
+        Assert.Equal("public@example.test", user.Email);
+        Assert.Equal("Public User", user.FullName);
+        Assert.True(user.IsActive);
+        Assert.False(user.EmailConfirmed);
+        Assert.NotEqual("PasswordA1!", user.PasswordHash);
+        Assert.True(await database.UserManager.CheckPasswordAsync(user, "PasswordA1!"));
+        Assert.NotEqual(default, user.CreatedAt);
+    }
+
+    [Fact]
+    public async Task RegisterAsync_UsesEmailAsUsernameForLegacyClients()
+    {
+        await using var database = await UserAdministrationTestDatabase.CreateAsync();
+        var dto = new RegisterDto
+        {
+            FullName = "Legacy User",
+            Email = "legacy@example.test",
+            Password = "PasswordA1!",
+            ConfirmPassword = "PasswordA1!"
+        };
+
+        var response = await database.CreateAuthService(new RecordingEmailSender()).RegisterAsync(dto);
+
+        Assert.Equal(dto.Email, response.UserName);
+        Assert.NotNull(await database.UserManager.FindByNameAsync(dto.Email));
+    }
+
+    [Fact]
+    public async Task RegisterAsync_RejectsDuplicateEmailAndUsername()
+    {
+        await using var database = await UserAdministrationTestDatabase.CreateAsync();
+        var existingByEmail = await database.CreateUserAsync(
+            "duplicate-email@example.test", "Existing User", UserRoles.Participant);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            database.CreateAuthService(new RecordingEmailSender()).RegisterAsync(new RegisterDto
+            {
+                FullName = "Another User",
+                Email = existingByEmail.Email!,
+                UserName = "another-user",
+                Password = "PasswordA1!",
+                ConfirmPassword = "PasswordA1!"
+            }));
+
+        existingByEmail.UserName = "duplicate-user";
+        Assert.True((await database.UserManager.UpdateAsync(existingByEmail)).Succeeded);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            database.CreateAuthService(new RecordingEmailSender()).RegisterAsync(new RegisterDto
+            {
+                FullName = "Another User",
+                Email = "different-email@example.test",
+                UserName = existingByEmail.UserName,
+                Password = "PasswordA1!",
+                ConfirmPassword = "PasswordA1!"
+            }));
+    }
+
+    [Fact]
+    public async Task LoginAsync_RejectsInactiveAccounts()
+    {
+        await using var database = await UserAdministrationTestDatabase.CreateAsync();
+        var user = await database.CreateUserAsync(
+            "inactive-user@example.test", "Inactive User", UserRoles.Participant);
+        user.IsActive = false;
+        Assert.True((await database.UserManager.UpdateAsync(user)).Succeeded);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            database.CreateAuthService(new RecordingEmailSender()).LoginAsync(new LoginDto
+            {
+                Email = user.Email!,
+                Password = "PasswordA1!"
+            }));
     }
 
     [Fact]
@@ -190,14 +268,19 @@ public class UserAdministrationServiceTests
     {
         await using var database = await UserAdministrationTestDatabase.CreateAsync();
         var existingUser = await database.CreateUserAsync(
-            "ankit@gmail.com", "Existing User", UserRoles.Participant);
+            ProvisioningEmail, "Existing User", UserRoles.Participant);
         var existingId = existingUser.Id;
         var existingHash = existingUser.PasswordHash;
 
-        var result = await SuperAdminProvisioner.CreateAsync(database.UserManager, database.RoleManager);
+        var result = await SuperAdminProvisioner.CreateAsync(
+            database.UserManager,
+            database.RoleManager,
+            ProvisioningUserName,
+            ProvisioningEmail,
+            ProvisioningFullName);
 
         Assert.Null(result);
-        var unchangedUser = await database.UserManager.FindByEmailAsync("ankit@gmail.com");
+        var unchangedUser = await database.UserManager.FindByEmailAsync(ProvisioningEmail);
         Assert.NotNull(unchangedUser);
         Assert.Equal(existingId, unchangedUser.Id);
         Assert.Equal(existingHash, unchangedUser.PasswordHash);
@@ -207,18 +290,49 @@ public class UserAdministrationServiceTests
     }
 
     [Fact]
+    public async Task SuperAdminProvisioner_DuplicateUsernameLeavesExistingAccountUnchanged()
+    {
+        await using var database = await UserAdministrationTestDatabase.CreateAsync();
+        var existingUser = await database.CreateUserAsync(
+            "other-user@example.test", "Existing User", UserRoles.Participant);
+        existingUser.UserName = ProvisioningUserName;
+        Assert.True((await database.UserManager.UpdateAsync(existingUser)).Succeeded);
+        var existingHash = existingUser.PasswordHash;
+
+        var result = await SuperAdminProvisioner.CreateAsync(
+            database.UserManager,
+            database.RoleManager,
+            ProvisioningUserName,
+            ProvisioningEmail,
+            ProvisioningFullName);
+
+        Assert.Null(result);
+        var unchangedUser = await database.UserManager.FindByIdAsync(existingUser.Id);
+        Assert.NotNull(unchangedUser);
+        Assert.Equal(existingHash, unchangedUser.PasswordHash);
+        Assert.Equal("other-user@example.test", unchangedUser.Email);
+        Assert.True(await database.UserManager.IsInRoleAsync(unchangedUser, UserRoles.Participant));
+        Assert.Null(await database.UserManager.FindByEmailAsync(ProvisioningEmail));
+    }
+
+    [Fact]
     public async Task SuperAdminProvisioner_CreatesRequestedActiveEmailConfirmedAccount()
     {
         await using var database = await UserAdministrationTestDatabase.CreateAsync();
 
-        var result = await SuperAdminProvisioner.CreateAsync(database.UserManager, database.RoleManager);
+        var result = await SuperAdminProvisioner.CreateAsync(
+            database.UserManager,
+            database.RoleManager,
+            ProvisioningUserName,
+            ProvisioningEmail,
+            ProvisioningFullName);
 
         Assert.NotNull(result);
-        var user = await database.UserManager.FindByEmailAsync("ankit@gmail.com");
+        var user = await database.UserManager.FindByEmailAsync(ProvisioningEmail);
         Assert.NotNull(user);
-        Assert.Equal("ankit@gmail.com", user.Email);
-        Assert.Equal("ankit@gmail.com", user.UserName);
-        Assert.Equal("Ankit", user.FullName);
+        Assert.Equal(ProvisioningEmail, user.Email);
+        Assert.Equal(ProvisioningUserName, user.UserName);
+        Assert.Equal(ProvisioningFullName, user.FullName);
         Assert.True(user.IsActive);
         Assert.True(user.EmailConfirmed);
         Assert.True(await database.UserManager.CheckPasswordAsync(user, result.Password));
@@ -229,11 +343,17 @@ public class UserAdministrationServiceTests
     public async Task SuperAdminProvisioner_GeneratesPasswordAcceptedByIdentityValidators()
     {
         await using var database = await UserAdministrationTestDatabase.CreateAsync();
+        database.UserManager.Options.Password.RequiredUniqueChars = 4;
 
-        var result = await SuperAdminProvisioner.CreateAsync(database.UserManager, database.RoleManager);
+        var result = await SuperAdminProvisioner.CreateAsync(
+            database.UserManager,
+            database.RoleManager,
+            ProvisioningUserName,
+            ProvisioningEmail,
+            ProvisioningFullName);
 
         Assert.NotNull(result);
-        var user = await database.UserManager.FindByEmailAsync("ankit@gmail.com");
+        var user = await database.UserManager.FindByEmailAsync(ProvisioningEmail);
         Assert.NotNull(user);
         foreach (var validator in database.UserManager.PasswordValidators)
         {
@@ -253,9 +373,14 @@ public class UserAdministrationServiceTests
         await using var database = await UserAdministrationTestDatabase.CreateAsync();
         Assert.True(await database.RoleManager.RoleExistsAsync(UserRoles.SuperAdmin));
 
-        await SuperAdminProvisioner.CreateAsync(database.UserManager, database.RoleManager);
+        await SuperAdminProvisioner.CreateAsync(
+            database.UserManager,
+            database.RoleManager,
+            ProvisioningUserName,
+            ProvisioningEmail,
+            ProvisioningFullName);
 
-        var user = await database.UserManager.FindByEmailAsync("ankit@gmail.com");
+        var user = await database.UserManager.FindByEmailAsync(ProvisioningEmail);
         Assert.NotNull(user);
         Assert.True(await database.UserManager.IsInRoleAsync(user, UserRoles.SuperAdmin));
     }
@@ -269,9 +394,14 @@ public class UserAdministrationServiceTests
         Assert.True((await database.RoleManager.DeleteAsync(role)).Succeeded);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            SuperAdminProvisioner.CreateAsync(database.UserManager, database.RoleManager));
+            SuperAdminProvisioner.CreateAsync(
+                database.UserManager,
+                database.RoleManager,
+                ProvisioningUserName,
+                ProvisioningEmail,
+                ProvisioningFullName));
 
-        Assert.Null(await database.UserManager.FindByEmailAsync("ankit@gmail.com"));
+        Assert.Null(await database.UserManager.FindByEmailAsync(ProvisioningEmail));
         Assert.False(await database.RoleManager.RoleExistsAsync(UserRoles.SuperAdmin));
     }
 
@@ -285,7 +415,12 @@ public class UserAdministrationServiceTests
             throwOnDelete: true);
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            SuperAdminProvisioner.CreateAsync(userManager, database.RoleManager));
+            SuperAdminProvisioner.CreateAsync(
+                userManager,
+                database.RoleManager,
+                ProvisioningUserName,
+                ProvisioningEmail,
+                ProvisioningFullName));
 
         Assert.Contains("cleanup threw an exception", exception.Message, StringComparison.Ordinal);
         var failures = Assert.IsType<AggregateException>(exception.InnerException).InnerExceptions;
@@ -293,7 +428,7 @@ public class UserAdministrationServiceTests
             failure.Message.Contains("role assignment failure", StringComparison.Ordinal));
         Assert.Contains(failures, failure =>
             failure.Message.Contains("cleanup failure", StringComparison.Ordinal));
-        Assert.NotNull(await database.UserManager.FindByEmailAsync("ankit@gmail.com"));
+        Assert.NotNull(await database.UserManager.FindByEmailAsync(ProvisioningEmail));
     }
 
     [Fact]
@@ -306,7 +441,12 @@ public class UserAdministrationServiceTests
             failDelete: true);
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            SuperAdminProvisioner.CreateAsync(userManager, database.RoleManager));
+            SuperAdminProvisioner.CreateAsync(
+                userManager,
+                database.RoleManager,
+                ProvisioningUserName,
+                ProvisioningEmail,
+                ProvisioningFullName));
 
         Assert.Contains("cleanup also failed", exception.Message, StringComparison.Ordinal);
         var failures = Assert.IsType<AggregateException>(exception.InnerException).InnerExceptions;
@@ -314,7 +454,7 @@ public class UserAdministrationServiceTests
             failure.Message.Contains("Post-creation verification failed", StringComparison.Ordinal));
         Assert.Contains(failures, failure =>
             failure.Message.Contains("cleanup failure", StringComparison.Ordinal));
-        var createdUser = await database.UserManager.FindByEmailAsync("ankit@gmail.com");
+        var createdUser = await database.UserManager.FindByEmailAsync(ProvisioningEmail);
         Assert.NotNull(createdUser);
         Assert.True(await database.UserManager.IsInRoleAsync(createdUser, UserRoles.SuperAdmin));
     }
@@ -324,13 +464,13 @@ public class UserAdministrationServiceTests
     {
         await using var database = await UserAdministrationTestDatabase.CreateAsync();
         var existingAdmin = await database.CreateUserAsync(
-            "ankit@gmail.com", "Ankit", UserRoles.SuperAdmin);
+            "existing-admin@example.test", "Existing Admin", UserRoles.SuperAdmin);
         var existingId = existingAdmin.Id;
         const string oldPassword = "PasswordA1!";
 
-        var result = await SuperAdminPasswordRotator.RotateAsync(database.UserManager);
+        var result = await SuperAdminPasswordRotator.RotateAsync(database.UserManager, "existing-admin@example.test");
 
-        var updatedAdmin = await database.UserManager.FindByEmailAsync("ankit@gmail.com");
+        var updatedAdmin = await database.UserManager.FindByEmailAsync("existing-admin@example.test");
         Assert.NotNull(result);
         Assert.NotNull(updatedAdmin);
         Assert.Equal(existingId, updatedAdmin.Id);
@@ -345,10 +485,10 @@ public class UserAdministrationServiceTests
     public async Task SuperAdminPasswordRotator_GeneratesPasswordAcceptedByApiIdentityPolicy()
     {
         await using var database = await UserAdministrationTestDatabase.CreateAsync();
-        await database.CreateUserAsync("ankit@gmail.com", "Ankit", UserRoles.SuperAdmin);
+        await database.CreateUserAsync("existing-admin@example.test", "Existing Admin", UserRoles.SuperAdmin);
 
-        var result = await SuperAdminPasswordRotator.RotateAsync(database.UserManager);
-        var user = await database.UserManager.FindByEmailAsync("ankit@gmail.com");
+        var result = await SuperAdminPasswordRotator.RotateAsync(database.UserManager, "existing-admin@example.test");
+        var user = await database.UserManager.FindByEmailAsync("existing-admin@example.test");
         Assert.NotNull(user);
 
         foreach (var validator in database.UserManager.PasswordValidators)
@@ -368,11 +508,11 @@ public class UserAdministrationServiceTests
     {
         await using var database = await UserAdministrationTestDatabase.CreateAsync();
         var participant = await database.CreateUserAsync(
-            "ankit@gmail.com", "Ankit", UserRoles.Participant);
+            "existing-user@example.test", "Existing User", UserRoles.Participant);
         const string oldPassword = "PasswordA1!";
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            SuperAdminPasswordRotator.RotateAsync(database.UserManager));
+            SuperAdminPasswordRotator.RotateAsync(database.UserManager, "existing-user@example.test"));
         Assert.True(await database.UserManager.CheckPasswordAsync(participant, oldPassword));
 
         var roleResult = await database.UserManager.AddToRoleAsync(participant, UserRoles.SuperAdmin);
@@ -381,7 +521,7 @@ public class UserAdministrationServiceTests
         Assert.True((await database.UserManager.UpdateAsync(participant)).Succeeded);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            SuperAdminPasswordRotator.RotateAsync(database.UserManager));
+            SuperAdminPasswordRotator.RotateAsync(database.UserManager, "existing-user@example.test"));
         var unchangedUser = await database.UserManager.FindByIdAsync(participant.Id);
         Assert.NotNull(unchangedUser);
         Assert.True(await database.UserManager.CheckPasswordAsync(unchangedUser, oldPassword));
@@ -490,6 +630,7 @@ public class UserAdministrationServiceTests
 
         var user = Assert.Single(result.Items);
         Assert.Equal(participant.Id, user.Id);
+        Assert.Equal("participant@example.test", user.UserName);
         Assert.Equal([UserRoles.Participant], user.Roles);
         Assert.Equal(1, result.TotalCount);
         Assert.Contains(roles, role => role.Name == UserRoles.SuperAdmin && role.UserCount == 1);
@@ -520,7 +661,9 @@ public class UserAdministrationServiceTests
 
         var result = await controller.UpdateCurrentUser(dto);
 
-        Assert.IsType<OkObjectResult>(result);
+        var response = Assert.IsType<OkObjectResult>(result);
+        var profile = Assert.IsType<UserProfileDto>(response.Value);
+        Assert.Equal("participant@example.test", profile.UserName);
         var savedUser = await database.UserManager.FindByIdAsync(participant.Id);
         Assert.NotNull(savedUser);
         Assert.Equal("Updated Participant", savedUser.FullName);
@@ -568,9 +711,9 @@ public class UserAdministrationServiceTests
         var participant = await database.CreateUserAsync(
             "participant@example.test", "Test Participant", UserRoles.Participant);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             database.Service.UpdateUserStatusAsync(admin.Id, participant.Id, isActive: false));
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             database.Service.UpdateUserStatusAsync(participant.Id, participant.Id, isActive: false));
 
         var oldPrincipal = await database.IssuePrincipalAsync(participant);
@@ -603,11 +746,15 @@ public class UserAdministrationServiceTests
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
             database.Service.UpdateUserRolesAsync(participant.Id, admin.Id, ["UnknownRole"]));
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            database.Service.UpdateUserRolesAsync(participant.Id, admin.Id, [UserRoles.SuperAdmin]));
+        var promoted = await database.Service.UpdateUserRolesAsync(
+            participant.Id, admin.Id, [UserRoles.SuperAdmin]);
+        Assert.Equal([UserRoles.SuperAdmin], promoted.Roles);
+        Assert.True(await database.UserManager.IsInRoleAsync(participant, UserRoles.SuperAdmin));
+        Assert.Equal([UserRoles.Participant], (await database.Service.UpdateUserRolesAsync(
+            participant.Id, admin.Id, [UserRoles.Participant])).Roles);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            database.Service.UpdateUserRolesAsync(admin.Id, admin.Id, [UserRoles.Participant]));
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            database.Service.UpdateUserRolesAsync(admin.Id, admin.Id, [UserRoles.SuperAdmin]));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             database.Service.UpdateUserRolesAsync(admin.Id, participant.Id, [UserRoles.Participant]));
     }
 
