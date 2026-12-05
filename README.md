@@ -139,6 +139,10 @@ cd backend
 dotnet test
 ```
 
+For the production Super Admin password recovery procedure, see [docs/super-admin-password-recovery.md](docs/super-admin-password-recovery.md).
+For one-time Super Admin provisioning, see [docs/super-admin-provisioning.md](docs/super-admin-provisioning.md).
+For one-time Super Admin password rotation, see [docs/super-admin-password-rotation.md](docs/super-admin-password-rotation.md).
+
 ---
 
 ## 5. Development Phases

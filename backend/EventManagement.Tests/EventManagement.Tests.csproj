@@ -23,6 +23,9 @@
     <ProjectReference Include="..\EventManagement.Domain\EventManagement.Domain.csproj" />
     <ProjectReference Include="..\EventManagement.Infrastructure\EventManagement.Infrastructure.csproj" />
     <ProjectReference Include="..\EventManagement.API\EventManagement.API.csproj" />
+    <ProjectReference Include="..\EventManagement.PasswordResetTool\EventManagement.PasswordResetTool.csproj" />
+    <ProjectReference Include="..\EventManagement.SuperAdminProvisioningTool\EventManagement.SuperAdminProvisioningTool.csproj" />
+    <ProjectReference Include="..\EventManagement.SuperAdminPasswordRotationTool\EventManagement.SuperAdminPasswordRotationTool.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text;
 using EventManagement.API.BackgroundServices;
+using EventManagement.API.Identity;
 using EventManagement.API.Middleware;
 using EventManagement.API.Security;
 using EventManagement.Application.Interfaces;
@@ -92,17 +93,7 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
 // ==========================================
 // 2. ASP.NET Core Identity Setup
 // ==========================================
-builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
-{
-    options.Password.RequireDigit = true;
-    options.Password.RequiredLength = 6;
-    options.Password.RequireNonAlphanumeric = false;
-    options.Password.RequireUppercase = true;
-    options.Password.RequireLowercase = true;
-    options.User.RequireUniqueEmail = true;
-})
-.AddEntityFrameworkStores<ApplicationDbContext>()
-.AddDefaultTokenProviders();
+builder.Services.AddEventManagementIdentity();
 
 // ==========================================
 // 3. JWT Authentication Setup
