@@ -22,14 +22,26 @@ public sealed class ProvisionedSuperAdmin
 
 public static class SuperAdminProvisioner
 {
-    private const string Email = "ankit@gmail.com";
-    private const string FullName = "Ankit";
-
     public static async Task<ProvisionedSuperAdmin?> CreateAsync(
         UserManager<ApplicationUser> userManager,
-        RoleManager<IdentityRole> roleManager)
+        RoleManager<IdentityRole> roleManager,
+        string userName,
+        string email,
+        string fullName)
     {
-        if (await userManager.FindByEmailAsync(Email) != null)
+        if (string.IsNullOrWhiteSpace(userName)
+            || string.IsNullOrWhiteSpace(email)
+            || string.IsNullOrWhiteSpace(fullName))
+        {
+            throw new ArgumentException("Username, email, and full name are required.");
+        }
+
+        userName = userName.Trim();
+        email = email.Trim();
+        fullName = fullName.Trim();
+
+        if (await userManager.FindByEmailAsync(email) != null
+            || await userManager.FindByNameAsync(userName) != null)
         {
             return null;
         }
@@ -42,9 +54,9 @@ public static class SuperAdminProvisioner
 
         var user = new ApplicationUser
         {
-            UserName = Email,
-            Email = Email,
-            FullName = FullName,
+            UserName = userName,
+            Email = email,
+            FullName = fullName,
             IsActive = true,
             EmailConfirmed = true,
             CreatedAt = DateTime.UtcNow
@@ -84,9 +96,9 @@ public static class SuperAdminProvisioner
         {
             var createdUser = await userManager.FindByIdAsync(user.Id);
             if (createdUser == null
-                || createdUser.Email != Email
-                || createdUser.UserName != Email
-                || createdUser.FullName != FullName
+                || createdUser.Email != email
+                || createdUser.UserName != userName
+                || createdUser.FullName != fullName
                 || !createdUser.IsActive
                 || !createdUser.EmailConfirmed
                 || !await userManager.IsInRoleAsync(createdUser, UserRoles.SuperAdmin)
@@ -105,7 +117,7 @@ public static class SuperAdminProvisioner
                     verificationException));
         }
 
-        return new ProvisionedSuperAdmin(Email, password);
+        return new ProvisionedSuperAdmin(email, password);
     }
 
     private static string GeneratePassword(PasswordOptions options)
@@ -137,12 +149,27 @@ public static class SuperAdminProvisioner
         }
 
         var alphabet = lowercase + uppercase + digits + symbols;
+        if (options.RequiredUniqueChars > alphabet.Distinct().Count())
+        {
+            throw new InvalidOperationException(
+                "The configured Identity password policy cannot be met by the password generator.");
+        }
+
         var length = Math.Max(Math.Max(32, options.RequiredLength), requiredSets.Count);
         var characters = new List<char>(length);
 
         foreach (var characterSet in requiredSets)
         {
             characters.Add(PickRandomCharacter(characterSet));
+        }
+
+        while (characters.Distinct().Count() < options.RequiredUniqueChars)
+        {
+            var candidate = PickRandomCharacter(alphabet);
+            if (!characters.Contains(candidate))
+            {
+                characters.Add(candidate);
+            }
         }
 
         while (characters.Count < length)

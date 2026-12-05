@@ -1,10 +1,10 @@
 # One-time Super Admin password rotation
 
-`EventManagement.SuperAdminPasswordRotationTool` is a separate console utility for rotating the password of the existing `ankit@gmail.com` account. It is not called during API startup and does not expose an endpoint.
+`EventManagement.SuperAdminPasswordRotationTool` is a separate console utility for rotating the password of an existing SuperAdmin account selected by email at runtime. It is not called during API startup and does not expose an endpoint.
 
 The utility reads `DatabaseProvider` and `ConnectionStrings__DefaultConnection` from the process environment and refuses providers other than SQLite. It reuses the API's `AddEventManagementIdentity` registration, does not run migrations, and uses `UserManager.GeneratePasswordResetTokenAsync` followed by `UserManager.ResetPasswordAsync`.
 
-Before attempting a reset, it requires the account to exist, be active, and have the `SuperAdmin` role. It generates a cryptographically random password that meets the configured Identity password policy. After reset, it verifies the same account ID and email, active status, SuperAdmin role, and new password. Only then does it print the new password once. It never outputs the old password, reset token, or generated password in an error message.
+Before attempting a reset, it requires the selected account to exist, be active, and have the `SuperAdmin` role. It generates a cryptographically random password that meets the configured Identity password policy. After reset, it verifies the same account ID and email, active status, SuperAdmin role, and new password. Only then does it print the new password once. It never outputs the old password, reset token, or generated password in an error message.
 
 ## Linux x64 build and transfer
 
@@ -51,4 +51,4 @@ sudo systemd-run --wait --pty --collect \
 
 Replace `YOUR_API_USER` with the API service user. If it is empty because the service runs as root, omit the `--property=User=...` line. The environment file is loaded by systemd; secrets are not passed as command-line arguments. Do not pipe or redirect the command output. Store the generated password only in an approved secret manager; it is not saved by this utility.
 
-The utility changes the password/security stamp of this single existing account through Identity. It does not change account roles, other users, business records, or schema.
+The utility changes the password/security stamp of the selected existing account through Identity. It does not change account roles, other users, business records, or schema.

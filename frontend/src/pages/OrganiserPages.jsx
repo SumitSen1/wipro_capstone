@@ -559,7 +559,7 @@ export function AdminUsersPage() {
               <tbody className="divide-y divide-slate-100">
                 {result.items.map((account) => (
                   <tr key={account.id}>
-                    <td className="px-4 py-3"><p className="font-medium">{account.fullName}</p><p className="text-slate-500">{account.email}</p></td>
+                    <td className="px-4 py-3"><p className="font-medium">{account.fullName}</p><p className="text-slate-500">{account.userName} · {account.email}</p></td>
                     <td className="px-4 py-3 text-slate-600">{account.roles.join(', ') || 'No roles'}</td>
                     <td className="px-4 py-3"><StatusBadge>{account.isActive ? 'Active' : 'Inactive'}</StatusBadge></td>
                     <td className="px-4 py-3 text-slate-600">{formatDateTime(account.createdAt)}</td>
@@ -676,12 +676,9 @@ export function AdminRolesPage() {
     }
   };
 
-  const selectableRoles = roles.filter((role) =>
-    role.name !== 'SuperAdmin' || selectedUser?.roles.includes(role.name));
-
   return (
     <section>
-      <PageHeading title="Role management" description="Assign Participant and Event Organiser roles. Super Admin access is provisioned only through bootstrap configuration." />
+      <PageHeading title="Role management" description="Assign supported roles to other accounts. Only an active Super Admin can change roles, and you cannot change your own access." />
       <InlineError>{error}</InlineError>
       {message && <p role="status" className="mb-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</p>}
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
@@ -735,7 +732,7 @@ export function AdminRolesPage() {
           {roles.length ? (
             <fieldset className="mt-4 flex flex-wrap gap-4" disabled={selectedUser.id === user.id || rolesLoading}>
               <legend className="sr-only">Select roles for this user</legend>
-              {selectableRoles.map((role) => (
+              {roles.map((role) => (
                 <label key={role.name} className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"

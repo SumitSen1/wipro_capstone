@@ -20,7 +20,16 @@ function AuthFrame({ title, description, children, footer }) {
   );
 }
 
-function Field({ label, type = 'text', value, onChange, required = true, autoComplete, minLength }) {
+function Field({
+  label,
+  type = 'text',
+  value,
+  onChange,
+  required = true,
+  autoComplete,
+  minLength,
+  maxLength,
+}) {
   return (
     <label className="block text-sm font-medium text-slate-700">
       {label}
@@ -32,6 +41,7 @@ function Field({ label, type = 'text', value, onChange, required = true, autoCom
         required={required}
         autoComplete={autoComplete}
         minLength={minLength}
+        maxLength={maxLength}
       />
     </label>
   );
@@ -97,6 +107,7 @@ export function RegisterPage() {
   const navigate = useNavigate();
   const [form, setForm] = useState({
     fullName: '',
+    userName: '',
     email: '',
     password: '',
     confirmPassword: '',
@@ -135,6 +146,7 @@ export function RegisterPage() {
       <form className="space-y-4" onSubmit={submit}>
         <FormError>{error || sessionError}</FormError>
         <Field label="Full name" value={form.fullName} onChange={update('fullName')} autoComplete="name" />
+        <Field label="Username" value={form.userName} onChange={update('userName')} autoComplete="username" minLength={2} maxLength={256} />
         <Field label="Email" type="email" value={form.email} onChange={update('email')} autoComplete="email" />
         <Field label="Password" type="password" value={form.password} onChange={update('password')} autoComplete="new-password" minLength={6} />
         <Field label="Confirm password" type="password" value={form.confirmPassword} onChange={update('confirmPassword')} autoComplete="new-password" minLength={6} />

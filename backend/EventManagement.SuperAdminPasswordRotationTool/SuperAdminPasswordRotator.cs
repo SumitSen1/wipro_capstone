@@ -22,12 +22,17 @@ public sealed class RotatedSuperAdminPassword
 
 public static class SuperAdminPasswordRotator
 {
-    private const string Email = "ankit@gmail.com";
-
     public static async Task<RotatedSuperAdminPassword> RotateAsync(
-        UserManager<ApplicationUser> userManager)
+        UserManager<ApplicationUser> userManager,
+        string email)
     {
-        var user = await userManager.FindByEmailAsync(Email);
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            throw new ArgumentException("An email address is required.", nameof(email));
+        }
+
+        email = email.Trim();
+        var user = await userManager.FindByEmailAsync(email);
         if (user == null)
         {
             throw new InvalidOperationException("The requested account does not exist.");
@@ -75,7 +80,7 @@ public static class SuperAdminPasswordRotator
             var updatedUser = await userManager.FindByIdAsync(user.Id);
             if (updatedUser == null
                 || updatedUser.Id != user.Id
-                || updatedUser.Email != Email
+                || updatedUser.Email != email
                 || !updatedUser.IsActive
                 || !await userManager.IsInRoleAsync(updatedUser, UserRoles.SuperAdmin)
                 || !await userManager.CheckPasswordAsync(updatedUser, password))
@@ -88,7 +93,7 @@ public static class SuperAdminPasswordRotator
             throw new InvalidOperationException("Post-reset account verification failed.");
         }
 
-        return new RotatedSuperAdminPassword(Email, password);
+        return new RotatedSuperAdminPassword(email, password);
     }
 
     private static string GeneratePassword(PasswordOptions options)

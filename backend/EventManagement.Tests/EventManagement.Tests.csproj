@@ -26,6 +26,7 @@
     <ProjectReference Include="..\EventManagement.PasswordResetTool\EventManagement.PasswordResetTool.csproj" />
     <ProjectReference Include="..\EventManagement.SuperAdminProvisioningTool\EventManagement.SuperAdminProvisioningTool.csproj" />
     <ProjectReference Include="..\EventManagement.SuperAdminPasswordRotationTool\EventManagement.SuperAdminPasswordRotationTool.csproj" />
+    <ProjectReference Include="..\EventManagement.SuperAdminInteractiveProvisioningTool\EventManagement.SuperAdminInteractiveProvisioningTool.csproj" />
   </ItemGroup>
 
 </Project>

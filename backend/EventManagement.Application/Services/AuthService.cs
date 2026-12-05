@@ -28,16 +28,23 @@ public class AuthService : IAuthService
 
     public async Task<AuthResponseDto> RegisterAsync(RegisterDto dto)
     {
-        var existingUser = await _userManager.FindByEmailAsync(dto.Email);
+        var email = dto.Email.Trim();
+        var userName = string.IsNullOrWhiteSpace(dto.UserName) ? email : dto.UserName.Trim();
+        var existingUser = await _userManager.FindByEmailAsync(email);
         if (existingUser != null)
         {
             throw new InvalidOperationException("An account with this email address already exists.");
         }
 
+        if (await _userManager.FindByNameAsync(userName) != null)
+        {
+            throw new InvalidOperationException("An account with this username already exists.");
+        }
+
         var user = new ApplicationUser
         {
-            UserName = dto.Email,
-            Email = dto.Email,
+            UserName = userName,
+            Email = email,
             FullName = dto.FullName.Trim(),
             IsActive = true,
             CreatedAt = DateTime.UtcNow
@@ -46,6 +53,16 @@ public class AuthService : IAuthService
         var result = await _userManager.CreateAsync(user, dto.Password);
         if (!result.Succeeded)
         {
+            if (result.Errors.Any(error => error.Code == "DuplicateEmail"))
+            {
+                throw new InvalidOperationException("An account with this email address already exists.");
+            }
+
+            if (result.Errors.Any(error => error.Code == "DuplicateUserName"))
+            {
+                throw new InvalidOperationException("An account with this username already exists.");
+            }
+
             var errors = string.Join("; ", result.Errors.Select(e => e.Description));
             throw new ArgumentException($"Registration failed: {errors}");
         }
@@ -78,7 +95,8 @@ public class AuthService : IAuthService
         {
             Token = token,
             UserId = user.Id,
-            Email = user.Email,
+            UserName = user.UserName ?? string.Empty,
+            Email = user.Email ?? string.Empty,
             FullName = user.FullName,
             Roles = roles,
             ExpiresAt = expiresAt
@@ -111,6 +129,7 @@ public class AuthService : IAuthService
         {
             Token = token,
             UserId = user.Id,
+            UserName = user.UserName ?? string.Empty,
             Email = user.Email ?? string.Empty,
             FullName = user.FullName,
             Roles = roles,
@@ -131,6 +150,7 @@ public class AuthService : IAuthService
         return new UserProfileDto
         {
             Id = user.Id,
+            UserName = user.UserName ?? string.Empty,
             FullName = user.FullName,
             Email = user.Email ?? string.Empty,
             Roles = roles,
